@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Antigravity usage eyes - simulator</title>
+<style>
+  body{margin:0;padding:20px;background:#111;color:#e8e8e8;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;gap:14px}
+  h1{font-size:20px;margin:0}
+  canvas{width:min(92vw,512px);image-rendering:pixelated;border:6px solid #333;border-radius:10px;background:#000}
+  .box{width:min(92vw,512px)}
+  input[type=range]{width:100%}
+  .big{font-size:28px;font-weight:700}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  button{padding:8px 12px;border:0;border-radius:8px;background:#2b2b2b;color:#e8e8e8;cursor:pointer}
+  button:hover{background:#3a3a3a}
+  label{font-size:14px;color:#aaa}
+  input[type=number]{width:60px;background:#222;color:#fff;border:1px solid #444;border-radius:6px;padding:4px}
+  .muted{color:#888;font-size:13px}
+</style>
+</head>
+<body>
+<h1>Antigravity usage eyes</h1>
+<canvas id="c" width="128" height="64"></canvas>
+<div class="box">
+  <div class="big"><span id="pct">20</span>% used &middot; <span id="mood">happy</span></div>
+  <input type="range" id="s" min="0" max="100" step="1" value="20" aria-label="percent of quota used">
+  <div class="row" style="margin-top:8px">
+    <button data-v="10">10%</button><button data-v="50">50%</button><button data-v="85">85%</button><button data-v="100">100%</button>
+  </div>
+  <div class="row" style="margin-top:12px">
+    <label>Tired from <input type="number" id="t1" value="40" min="1" max="99">%</label>
+    <label>Angry from <input type="number" id="t2" value="75" min="1" max="99">%</label>
+    <label>Asleep at <input type="number" id="t3" value="100" min="1" max="100">%</label>
+  </div>
+  <p class="muted">Same mapping as the ESP32 code (agy_usage_eyes.ino). Change the numbers here until it feels right, then copy them into the three USAGE_ constants at the top of the usage section.</p>
+</div>
+<script>
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const s = document.getElementById('s'), pct = document.getElementById('pct'), moodEl = document.getElementById('mood');
+const t1 = document.getElementById('t1'), t2 = document.getElementById('t2'), t3 = document.getElementById('t3');
+
+function moodFor(u){
+  const a = +t1.value, b = +t2.value, c = +t3.value;
+  if (u >= c) return 'asleep';
+  if (u >= b) return 'angry';
+  if (u >= a) return 'tired';
+  return 'happy';
+}
+
+// eye geometry, close to the RoboEyes defaults (36x36, radius 8, space 10)
+const W = 36, H = 36, R = 8, SP = 10;
+let blink = 0, nextBlink = 120, frame = 0, sleepBreath = 0;
+
+function rr(x, y, w, h, r){
+  r = Math.max(0, Math.min(r, w/2, h/2));
+  g.beginPath();
+  g.moveTo(x+r, y); g.arcTo(x+w, y, x+w, y+h, r); g.arcTo(x+w, y+h, x, y+h, r);
+  g.arcTo(x, y+h, x, y, r); g.arcTo(x, y, x+w, y, r); g.closePath();
+}
+
+function draw(){
+  frame++;
+  const u = +s.value, m = moodFor(u);
+  pct.textContent = u; moodEl.textContent = m;
+  g.fillStyle = '#000'; g.fillRect(0, 0, 128, 64);
+  g.fillStyle = '#fff';
+
+  // blink timer
+  nextBlink--;
+  if (nextBlink <= 0){ blink = 6; nextBlink = 90 + Math.random()*120; }
+  let hf = 1;
+  if (blink > 0){ hf = Math.abs(blink - 3) / 3; blink--; hf = Math.max(0.06, hf); }
+
+  const totalW = W*2 + SP, x0 = (128 - totalW)/2;
+  const cy = 32;
+  let h = H * hf, w = W;
+  if (m === 'asleep'){ sleepBreath += 0.05; h = 2; }
+  for (let i = 0; i < 2; i++){
+    const x = x0 + i*(W+SP);
+    const y = cy - h/2;
+    rr(x, y, w, h, m === 'asleep' ? 1 : R); g.fill();
+    if (m === 'asleep') continue;
+    g.fillStyle = '#000';
+    const full = H;
+    const top = cy - h/2, bot = cy + h/2;
+    // lid sizes as in RoboEyes: about a third of eye height
+    const lid = (full/2) * hf;
+    if (m === 'tired'){
+      // top outer corner cut: left eye cuts its left side, right eye cuts its right side
+      g.beginPath();
+      if (i === 0){ g.moveTo(x-1, top-1); g.lineTo(x+w+1, top-1); g.lineTo(x-1, top+lid); }
+      else        { g.moveTo(x-1, top-1); g.lineTo(x+w+1, top-1); g.lineTo(x+w+1, top+lid); }
+      g.closePath(); g.fill();
+    } else if (m === 'angry'){
+      // top inner corner cut
+      g.beginPath();
+      if (i === 0){ g.moveTo(x-1, top-1); g.lineTo(x+w+1, top-1); g.lineTo(x+w+1, top+lid); }
+      else        { g.moveTo(x-1, top-1); g.lineTo(x+w+1, top-1); g.lineTo(x-1, top+lid); }
+      g.closePath(); g.fill();
+    } else if (m === 'happy'){
+      // bottom lid: rounded bump rising from below
+      const off = full * 0.42 * hf;
+      rr(x-2, bot - off + 0, w+4, full, R+2);
+      g.fill();
+    }
+    g.fillStyle = '#fff';
+  }
+  if (m === 'asleep'){
+    // little z
+    g.fillStyle = '#fff'; g.font = '10px monospace';
+    const dz = Math.floor(Math.sin(sleepBreath)*2);
+    g.fillText('z', 108, 14 + dz); g.fillText('Z', 114, 8 + dz);
+  }
+  requestAnimationFrame(draw);
+}
+const qv = new URLSearchParams(location.search).get('u'); if (qv !== null) s.value = qv;
+document.querySelectorAll('button[data-v]').forEach(b => b.onclick = () => { s.value = b.dataset.v; });
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
